@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Coletas da semana</title>
+<meta name="claude:search" content="Controle semanal de coletas. Registre o local, o item e a quantidade, marque as coletas feitas e navegue entre semanas. Agenda de coletas para celular.">
+<link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;600&family=Barlow+Semi+Condensed:wght@700&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#eef2f1;--card:#fff;--ink:#12302e;--mut:#55706d;--line:#c9d6d4;--main:#0f5c55;--on:#fff;--hi:#f2b705;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){color-scheme:dark;--bg:#0e1b1a;--card:#172927;--ink:#e6f0ee;--mut:#9db5b1;--line:#2d4542;--main:#5cc4b5;--on:#06211e}}
+:root[data-theme="dark"]{color-scheme:dark;--bg:#0e1b1a;--card:#172927;--ink:#e6f0ee;--mut:#9db5b1;--line:#2d4542;--main:#5cc4b5;--on:#06211e}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.4 Barlow,sans-serif}
+main{max-width:34rem;margin:auto;padding:1rem}
+h1,h2{font-family:'Barlow Semi Condensed',sans-serif;margin:.5rem 0}
+button,input{font:inherit;color:inherit;border:1px solid var(--line);background:var(--card);border-radius:8px;padding:.6rem;min-height:44px}
+button{cursor:pointer}
+[hidden]{display:none}
+#msg{margin:0;font-size:.9rem;color:var(--mut)}
+.primary{background:var(--main);color:var(--on);border-color:var(--main);font-weight:600}
+.row{display:flex;gap:.5rem;align-items:center;justify-content:space-between}
+#week{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;margin:.75rem 0}
+#week button{padding:.35rem 0;text-align:center;font-size:.85rem}
+#week b{display:block;font-size:1.25rem}
+#week small{display:block;color:var(--mut)}
+#week [aria-pressed="true"]{border:2px solid var(--main);box-shadow:inset 0 -5px var(--hi)}
+form{display:grid;gap:.5rem;margin:1rem 0}
+ul{list-style:none;padding:0}
+li{background:var(--card);border:1px solid var(--line);border-left:6px solid var(--hi);border-radius:8px;padding:.75rem;margin-bottom:.5rem}
+li.realizada{border-left-color:var(--main)}
+li.cancelada{border-left-color:#c0392b}
+.motivo input[type=file]{width:100%}
+li img{max-width:100%;max-height:12rem;border-radius:8px;margin-bottom:.5rem}
+.motivo{display:grid;gap:4px;margin-bottom:.5rem}
+.opts{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-bottom:.5rem}
+.opts button{padding:.4rem 0;font-size:.8rem;font-weight:600}
+.opts [aria-pressed="true"]{color:#fff}
+.realizada .opts [aria-pressed="true"]{background:#0f6b4f}
+.cancelada .opts [aria-pressed="true"]{background:#a93226}
+.pendente .opts [aria-pressed="true"]{background:#f2b705;color:#12302e}
+li p{margin:0 0 .5rem;color:var(--mut);overflow-wrap:anywhere}
+li strong{display:block;color:var(--ink);font-size:1.1rem}
+#status{color:var(--mut);font-size:.9rem}
+</style>
+</head>
+<body>
+<main>
+<h1>Coletas da semana</h1>
+<div class="row"><button id="prev" aria-label="Semana anterior">‹</button><span id="range"></span><button id="next" aria-label="Próxima semana">›</button></div>
+<div id="week"></div>
+<div id="total"></div>
+<h2 id="day"></h2>
+<ul id="list"></ul>
+<form id="form">
+<button type="button" id="scan" hidden>📷 Preencher pela foto</button>
+<input type="file" id="photo" accept="image/*" hidden>
+<p id="msg" role="status"></p>
+<input id="local" placeholder="Número da coleta" aria-label="Número da coleta" inputmode="numeric" required maxlength="20">
+<input id="nome" placeholder="Nome" aria-label="Nome" maxlength="80">
+<input id="item" placeholder="Região" aria-label="Região" maxlength="80">
+<input id="qtd" type="number" min="0" step="any" inputmode="decimal" placeholder="Peso (kg)" aria-label="Peso em quilos">
+<button class="primary" id="add" disabled>Adicionar coleta</button>
+</form>
+<p id="status">Carregando…</p>
+</main>
+<script>
+const $=id=>document.getElementById(id);
+const iso=d=>[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+const plus=(d,n)=>new Date(d.getFullYear(),d.getMonth(),d.getDate()+n);
+const fmt=(d,o)=>d.toLocaleDateString('pt-BR',o);
+const kg=v=>v===''||v==null?'':isNaN(v)?String(v):Number(v).toLocaleString('pt-BR')+' kg';
+let sel=new Date(),items=[],col=null;
+function el(tag,text,cls){const e=document.createElement(tag);if(text)e.textContent=text;if(cls)e.className=cls;return e}
+let editando=null,rascunho='',foto=null,assets=null;
+(async()=>{assets=window.claude?await window.claude.use('assets'):null;if(assets)render()})();
+async function menor(file){
+  const img=await createImageBitmap(file),k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
+  c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+  return new Promise(ok=>c.toBlob(ok,'image/jpeg',.8));
+}
+const st=i=>i.status||(i.feita?'realizada':'pendente');
+function render(){
+  const start=plus(sel,-((sel.getDay()+6)%7)),days=[0,1,2,3,4,5,6].map(n=>plus(start,n)),keys=days.map(iso);
+  $('range').textContent=fmt(days[0],{day:'numeric',month:'short'})+' a '+fmt(days[6],{day:'numeric',month:'short'});
+  $('week').replaceChildren(...days.map(d=>{
+    const b=el('button'),n=items.filter(i=>i.data===iso(d)).length;
+    b.setAttribute('aria-pressed',iso(d)===iso(sel));
+    b.append(fmt(d,{weekday:'short'}).replace('.',''),el('b',String(d.getDate())),el('small',n?String(n):'–'));
+    b.onclick=()=>{sel=d;render()};return b}));
+  const week=items.filter(i=>keys.includes(i.data));
+  $('total').textContent=week.filter(i=>st(i)==='realizada').length+' realizadas, '+week.filter(i=>st(i)==='pendente').length+' pendentes, '+week.filter(i=>st(i)==='cancelada').length+' canceladas. Peso (sem canceladas): '+kg(Math.round(week.filter(i=>st(i)!=='cancelada').reduce((s,i)=>s+(Number(i.qtd)||0),0)*1000)/1000);
+  $('day').textContent=fmt(sel,{weekday:'long',day:'numeric',month:'long'});
+  const today=items.filter(i=>i.data===iso(sel));
+  $('list').replaceChildren(...today.map(i=>{
+    const li=el('li',null,st(i)),p=el('p'),r=el('div',null,'row');
+    p.append(el('strong','Coleta nº '+i.local),[i.nome,i.item,kg(i.qtd)].filter(Boolean).join(', '));
+    const opts=el('div',null,'opts'),del=el('button','Excluir');
+    ['realizada','cancelada','pendente'].forEach(v=>{const b=el('button',v.toUpperCase());b.setAttribute('aria-pressed',st(i)===v);
+      b.onclick=()=>{editando=v==='pendente'?i.id:null;rascunho=i.motivo||'';foto=null;save(()=>col?col.doc(i.id).update({status:v}):(i.status=v))};opts.append(b)});
+    del.onclick=()=>{if(del.textContent==='Excluir'){del.textContent='Confirmar exclusão';return}
+      save(async()=>{if(col)await col.doc(i.id).delete();else items=items.filter(x=>x!==i);if(i.foto&&assets)await assets.delete(i.foto)})};
+    r.append(del);li.append(p,opts);
+    if(st(i)==='pendente'){
+      if(editando===i.id){
+        const box=el('div',null,'motivo'),inp=el('input'),ok=el('button','Salvar motivo','primary');
+        inp.placeholder='Motivo da pendência';inp.setAttribute('aria-label',inp.placeholder);inp.maxLength=200;inp.value=rascunho;
+        inp.oninput=()=>rascunho=inp.value;
+        ok.onclick=async()=>{const m=rascunho.trim(),f=foto;ok.disabled=true;ok.textContent='Salvando…';
+          const feito=await save(async()=>{
+            const d={motivo:m};
+            if(f&&assets)d.foto=(await assets.upload(await menor(f))).id;
+            await(col?col.doc(i.id).update(d):Object.assign(i,d));
+            editando=null;foto=null;
+          });
+          if(!feito){ok.disabled=false;ok.textContent='Salvar motivo'}};
+        box.append(inp);
+        if(assets){
+          const lab=el('label',foto?'Foto escolhida: '+foto.name:'Anexar foto'),f=el('input');
+          f.type='file';f.accept='image/*';f.onchange=()=>{foto=f.files[0]||null;render()};
+          lab.append(f);box.append(lab);
+        }
+        box.append(ok);li.append(box);
+      }else{
+        if(i.motivo)li.append(el('p','Motivo: '+i.motivo));
+        if(i.foto){const l=el('a'),im=el('img');l.href=im.src='/_blob/'+encodeURIComponent(i.foto);l.target='_blank';im.alt='Foto da pendência';l.append(im);li.append(l)}
+      }
+    }
+    li.append(r);return li}));
+  if(!today.length)$('list').append(el('p','Nenhuma coleta neste dia. Adicione abaixo.'));
+}
+async function save(fn){
+  try{await fn();render();return true}
+  catch(e){$('status').textContent='Não foi possível salvar. Verifique a conexão e sua permissão de edição.';return false}
+}
+$('prev').onclick=()=>{sel=plus(sel,-7);render()};
+$('next').onclick=()=>{sel=plus(sel,7);render()};
+$('form').onsubmit=async e=>{
+  e.preventDefault();
+  const c={data:iso(sel),local:$('local').value.trim(),nome:$('nome').value.trim(),item:$('item').value.trim(),qtd:$('qtd').value.trim(),feita:false};
+  if(!c.local)return;
+  const id=Date.now().toString(36)+Math.random().toString(36).slice(2,7);
+  $('add').disabled=true;
+  if(await save(()=>col?col.doc(id).set(c):items.push({id,...c}))){$('form').reset();$('msg').textContent=''}
+  $('add').disabled=false;
+};
+(async()=>{
+  const sample=window.claude?await window.claude.use('sample'):null;
+  if(!sample||!(await sample.limits()).images)return;
+  $('scan').hidden=false;
+  $('scan').onclick=()=>$('photo').click();
+  $('photo').onchange=async()=>{
+    const file=$('photo').files[0];if(!file)return;
+    $('photo').value='';$('scan').disabled=true;$('local').value=$('nome').value=$('item').value=$('qtd').value='';$('msg').textContent='Lendo a foto…';
+    try{
+      const img=await createImageBitmap(file),k=Math.min(1,1600/Math.max(img.width,img.height)),c=document.createElement('canvas');
+      c.width=img.width*k;c.height=img.height*k;c.getContext('2d').drawImage(img,0,0,c.width,c.height);
+      const blob=await new Promise(ok=>c.toBlob(ok,'image/jpeg',.85));
+      const res=await sample.json('A foto mostra uma ordem de coleta em papel. Responda só com JSON {"numero":"...","nome":"...","bairro":"...","peso":"..."}. numero: número da ordem de coleta como impresso. O papel tem uma seção de dados do local da coleta e outra de dados do destino. nome: conteúdo do campo Nome somente da seção do local da coleta. bairro: conteúdo do campo Bairro somente da seção do local da coleta. Nunca use nome ou bairro do destino; se não der para identificar a seção, use "". peso: conteúdo do campo Peso, convertido para quilos, só o número, com ponto decimal e sem separador de milhar (no papel, em português, 1.250,5 significa 1250.5). Campo ausente ou ilegível: "". Não adivinhe.',{images:[blob]});
+      const n=String(res&&res.numero||'').trim().slice(0,20);
+      const b=String(res&&res.bairro||'').trim().slice(0,80),w=String(res&&res.peso||'').trim();
+      const m=String(res&&res.nome||'').trim().slice(0,80);
+      $('local').value=n;$('nome').value=m;$('item').value=b;$('qtd').value=w;
+      const falta=[!n&&'número',!m&&'nome',!b&&'bairro',!$('qtd').value&&'peso'].filter(Boolean);
+      $('msg').textContent=falta.length?'Não consegui ler: '+falta.join(', ')+'. Tire outra foto ou digite.':'Confira os dados com o papel antes de adicionar.';
+    }catch(e){$('msg').textContent='Não foi possível ler a foto. Tente de novo ou digite os dados.'}
+    $('scan').disabled=false;
+  };
+})();
+function offline(){$('status').textContent='Sem armazenamento: as coletas somem ao fechar a página.';col=null;$('add').disabled=false}
+render();
+(async()=>{
+  const db=window.claude?await window.claude.use('db'):null;
+  if(!db)return offline();
+  col=db.collection('coletas');
+  col.onSnapshot(s=>{items=s.docs.map(d=>({id:d.id,...d.data()}));$('status').textContent='Coletas salvas online.';$('add').disabled=false;render()},
+    ()=>{$('status').textContent='Não foi possível carregar as coletas.'});
+})();
+</script>
+</body>
+</html>
